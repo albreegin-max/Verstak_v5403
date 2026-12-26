@@ -12,6 +12,9 @@ import numpy as np
 
 RATIO = 1.5            # «заметно больше» медианной детали
 ANCHOR_FRAC = 0.5      # деталь с площадью не меньше этой доли от самой большой тоже притягивает мелкие
+CLASS_GAP = 1.8        # разрыв площадей (×) между соседними по размеру деталями, с которого начинается новый класс
+MAX_CLASSES = 4        # не больше стольких классов: сначала режется весь мелкий класс, потом средний, потом крупный
+ELONGATED = 2.5        # деталь вытянута (полоска), если длинная сторона габарита ≥ этого × короткой
 
 
 def _area(p: np.ndarray) -> float:
@@ -21,6 +24,23 @@ def _area(p: np.ndarray) -> float:
 
 def _center(p: np.ndarray):
     return np.array([(p[:, 0].min() + p[:, 0].max()) / 2, (p[:, 1].min() + p[:, 1].max()) / 2])
+
+
+def size_classes(areas: dict, gap: float = CLASS_GAP, max_classes: int = MAX_CLASSES) -> dict:
+    """Класс (0 — самые мелкие) по естественным разрывам площадей: новый класс там, где соседние по размеру детали различаются
+    в gap раз и более; если разрывов больше max_classes-1, берутся самые большие."""
+    keys = sorted(areas, key=lambda k: areas[k])
+    if len(keys) < 2:
+        return {k: 0 for k in keys}
+    la = np.log(np.maximum([areas[k] for k in keys], 1e-9))
+    jumps = np.diff(la)
+    cut = [i for i in np.argsort(-jumps)[: max_classes - 1] if jumps[i] >= np.log(gap)]
+    cls, c = {}, 0
+    for i, k in enumerate(keys):
+        cls[k] = c
+        if i in cut:
+            c += 1
+    return cls
 
 
 def nearest_on_poly(poly: np.ndarray, pt) -> tuple[np.ndarray, float]:
@@ -70,6 +90,12 @@ def entry_point(poly: np.ndarray, toward) -> np.ndarray:
     if _area(poly) < 0:
         nrm = -nrm
     cos = nrm @ u
+    w = np.ptp(poly[:, 0]); h = np.ptp(poly[:, 1])
+    if max(w, h) >= ELONGATED * max(min(w, h), 1e-9):          # полоска: врезаемся на ДЛИННОЙ стороне, а не на торце
+        long_ = ok & (ln >= 0.6 * ln.max()) & (cos > -0.2)
+        if long_.any():
+            k = int(np.where(long_, cos + 1e-6 * ln, -9).argmax())
+            return (a[k] + b[k]) / 2.0
     score = np.where(ok & (cos > 0.5), cos * cos * ln, -1.0)
     if score.max() <= 0:                                       # нет сторон, смотрящих на цель: точка контура дальше всех в её сторону
         return poly[int(((poly - c) @ u).argmax())].copy()
@@ -116,10 +142,10 @@ def plan_outer(outers: dict, sheet=None, ratio: float = RATIO):
         adist = {a: nearest_on_poly(polys[big], cen[a])[1] for a in others}
         for a in others:
             entries[a] = entry_point(polys[a], nearest_on_poly(polys[big], cen[a])[0])
-        order = []
-        for a in sorted(others, key=lambda a: -adist[a]) + [big]:           # скопления: дальние от самой большой — первыми, она — в конце
-            order += sorted([k for k in smalls if pull[k] == a], key=lambda k: -dist[k])
-            order.append(a)
+        cls = size_classes(areas)
+        dbig = {k: nearest_on_poly(polys[big], cen[k])[1] for k in keys if k != big}
+        # сначала весь мелкий класс, потом средний, потом крупный; внутри класса — от дальних от самой большой к ближним; она — последняя
+        order = sorted([k for k in keys if k != big], key=lambda k: (cls[k], -dbig[k])) + [big]
         try:
             t, _ = largest_empty_point(list(polys.values()), sheet)
             entries[big] = entry_point(polys[big], t)
@@ -128,7 +154,8 @@ def plan_outer(outers: dict, sheet=None, ratio: float = RATIO):
     else:
         mode = "empty"
         t, _ = largest_empty_point(list(polys.values()), sheet)
-        order = sorted(keys, key=lambda k: -float(np.hypot(*(cen[k] - t))))
+        cls = size_classes(areas)
+        order = sorted(keys, key=lambda k: (cls[k], -float(np.hypot(*(cen[k] - t)))))
         for k in keys:
             entries[k] = entry_point(polys[k], t)
     return order, entries, mode

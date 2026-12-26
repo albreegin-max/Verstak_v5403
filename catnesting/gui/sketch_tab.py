@@ -1632,6 +1632,59 @@ class LayerDialog(QDialog):
         self.preview.setText(f"<b>{self.name()}</b>")
 
 
+class OffsetDialog(QDialog):
+    """Контур со смещением (как Offset в CorelDRAW): расстояние, наружу/внутрь, число копий, углы, для линий — колбаса или параллель."""
+
+    def __init__(self, has_open: bool, has_closed: bool, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Контур со смещением")
+        lay = QFormLayout(self)
+
+        def sp(v, lo, hi, dec=2, suf="мм"):
+            s = QDoubleSpinBox()
+            s.setRange(lo, hi)
+            s.setDecimals(dec)
+            s.setSingleStep(0.5)
+            if suf:
+                s.setSuffix(" " + suf)
+            s.setValue(v)
+            return s
+        self.sp_dist = sp(5.0, 0.01, 500.0)
+        self.cb_dir = QComboBox()
+        self.cb_dir.addItem("Наружу (для линии — вправо по ходу)", 1)
+        self.cb_dir.addItem("Внутрь (для линии — влево по ходу)", -1)
+        self.sp_n = QSpinBox()
+        self.sp_n.setRange(1, 50)
+        self.sp_step = sp(0.0, 0.0, 500.0)
+        self.sp_step.setSpecialValueText("как расстояние")
+        self.cb_join = QComboBox()
+        for k, v in (("round", "Скруглённые"), ("miter", "Острые"), ("bevel", "Срезанные")):
+            self.cb_join.addItem(v, k)
+        self.cb_open = QComboBox()
+        self.cb_open.addItem("Колбаса: контур вокруг линии (круглые концы)", ("sausage", "round"))
+        self.cb_open.addItem("Колбаса: контур вокруг линии (прямые концы)", ("sausage", "flat"))
+        self.cb_open.addItem("Одна параллельная линия", ("parallel", "round"))
+        self.cb_open.setEnabled(has_open)
+        lay.addRow("Расстояние", self.sp_dist)
+        lay.addRow("Куда", self.cb_dir)
+        lay.addRow("Копий", self.sp_n)
+        lay.addRow("Шаг между копиями", self.sp_step)
+        lay.addRow("Углы", self.cb_join)
+        lay.addRow("Разомкнутые линии", self.cb_open)
+        lb = QLabel("Исходные объекты остаются. Лишние петли и самопересечения внутрь обрезаются автоматически. Копии — на слое источника.")
+        lb.setWordWrap(True)
+        lay.addRow(lb)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addRow(bb)
+
+    def values(self):
+        mode, cap = self.cb_open.currentData()
+        return dict(dist=self.sp_dist.value() * self.cb_dir.currentData(), copies=self.sp_n.value(), step=self.sp_step.value(),
+                    join=self.cb_join.currentData(), open_mode=mode, cap=cap)
+
+
 class ToolOpDialog(QDialog):
     """Обработка фрезой из библиотеки: паз/выборка, фаска (V-фреза), радиус кромки (галтельная), отверстие.
     Выбранным векторам назначается слой OP_… — он доходит до раскроя и ЧПУ; сам вектор остаётся, его можно скрыть."""
@@ -1962,6 +2015,8 @@ class SketchTab(QWidget):
                 ("facade", self._facade, "<b>Фасады…</b><br>Рецепт фасада для любого размера: рамка и филёнка, рамка под стекло, жалюзи, полоски; профиль кромки фрезой из библиотеки. Пресеты можно сохранять"),
                 ("relief", self._relief, "<b>Гравировка рельефа…</b><br>Выбранной области задать рельеф: модель STL (вид сверху) или профиль сечения вдоль контура. Фреза идёт как по выборке, но с учётом высот"),
                 ("toolop", self._tool_op, "<b>Обработка фрезой…</b><br>Выбранным векторам назначить фрезу из библиотеки: паз/выборка, фаска V-фрезой, радиус кромки, отверстие. Передаётся на раскрой и ЧПУ; в авто-режиме траектория строится этой фрезой"),
+                ("edit3d", self._edit3d, "<b>3D-редактор…</b><br>Детали как тела: оси X Y Z, вращение, привязки по 3D-точкам, пазы / фаски / радиусы / отверстия цветом по типу, разрез с размерами. Потяните узел габаритной рамки — деталь растянется в эскизе"),
+                ("offset", self._offset, "<b>Контур со смещением…</b><br>Как Offset в CorelDRAW: копия выбранного контура наружу или внутрь на заданное расстояние (углы острые / скруглённые / срезанные), можно несколько копий подряд. У разомкнутой линии — контур вокруг неё или параллельная линия. Исходные объекты остаются"),
                 ("boundary", lambda: self.view.start_boundary(), "<b>Создать контур</b><br>Кликните внутрь области, образованной пересечением замкнутых контуров — получится новый контур этой области (как в CorelDRAW). Исходные объекты остаются"),
                 ("close", self._close_sel, "<b>Замкнуть выбранные векторы</b><br>Несколько линий с близкими концами склеиваются в один контур, одиночная разомкнутая кривая замыкается прямым сегментом"),
                 ("combine", self._combine, "<b>Объединить</b><br>Собрать выбранное в один объект (выбирается и двигается целиком)"),
@@ -2788,6 +2843,54 @@ class SketchTab(QWidget):
         self.view.rebuild()
         self._fill_layers()
         self.lb_status.setText(f"Обработка «{t.name}» назначена: {n} шт. (слой OP_…). Вектор можно скрыть — обработка останется.")
+
+    def _edit3d(self):
+        """Окно «3D-редактор» (не модальное): тела деталей эскиза, обработки цветом, рамка с узлами, разрез."""
+        from .editor3d import Editor3DWindow
+        w = getattr(self, "_ed3d", None)
+        if w is not None:
+            try:
+                w.refresh()
+                w.show()
+                w.raise_()
+                return
+            except RuntimeError:                       # окно уже уничтожено
+                self._ed3d = None
+
+        def changed():
+            self.view.rebuild()
+            self._fill_layers()
+        def place(sp):
+            from ..sketch.shell3d import dev_entities
+            ents, info = dev_entities(sp, *self._free_spot(0.0))
+            self.sk.snapshot()
+            ids = {self.sk.add(e, snap=False).id for e in ents}
+            self.view.rebuild()
+            self._fill_layers()
+            self.view.set_sel(ids)
+            return len(ids), (f"Развёртка добавлена в эскиз: канавок {info['n']}, шаг {info['pitch']:.1f} мм." + (" ⚠ " + "; ".join(info["warn"]) if info["warn"] else ""))
+
+        def circles():
+            return [(e.r, e.pts[0][0], e.pts[0][1]) for e in self.sk.entities if e.id in self.view.sel and e.kind == "circle"]
+        from ..cam.tools import load_tools
+        self._ed3d = Editor3DWindow(self.sk, changed, None, place, circles, load_tools())
+        self._ed3d.show()
+
+    def _offset(self):
+        """Контур со смещением выбранных объектов (замкнутых — наружу/внутрь; разомкнутых — колбаса или параллель)."""
+        sel = [e for e in self.sk.entities if e.id in self.view.sel]
+        if not sel:
+            self.lb_status.setText("Выберите объекты, от которых сделать контур со смещением.")
+            return
+        d = OffsetDialog(any(not e.is_closed() for e in sel), any(e.is_closed() for e in sel), self)
+        if d.exec() != QDialog.Accepted:
+            return
+        n, msg, new = self.sk.offset_objects({e.id for e in sel}, **d.values())
+        if n:
+            self.view.rebuild()
+            self._fill_layers()
+            self.view.set_sel(new)
+        self.lb_status.setText(msg)
 
     def _facade(self):
         """Окно «Фасады»: рецепт строит рамку, окно и обработки для детали любого размера."""

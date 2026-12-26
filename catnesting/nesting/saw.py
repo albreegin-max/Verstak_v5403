@@ -175,15 +175,52 @@ def _place(sh: _FreeSheet, pc: _Piece, pi: int, kerf: float, rule: int, split_ru
     return True
 
 
-def _score(sheets, unplaced, pieces):
+def _contact(sheets, pieces, kerf, tol=0.5):
+    """«Аккуратность»: сумма длин общих кромок соседних деталей (через рез). Узкая деталь, прижатая ДЛИННОЙ стороной
+    к более крупной, получает двойной вес — так полоски ложатся вдоль больших деталей, а не торцом, и резы получаются общими."""
+    tot = 0.0
+    for sh in sheets:
+        if len(sh.placed) > 120:
+            continue
+        r = []
+        for pi, k, x, y in sh.placed:
+            _M, w, h, _a = pieces[pi].o[k]
+            r.append((x, y, x + w, y + h, w * h))
+        for i in range(len(r)):
+            ax0, ay0, ax1, ay1, aa = r[i]
+            for j in range(i + 1, len(r)):
+                bx0, by0, bx1, by1, ba = r[j]
+                sx = min(ax1, bx1) - max(ax0, bx0)          # перекрытие проекций
+                sy = min(ay1, by1) - max(ay0, by0)
+                if sx > 0 and abs(max(ay0, by0) - min(ay1, by1)) <= kerf + tol:
+                    L, along = sx, True                    # общая горизонтальная кромка
+                elif sy > 0 and abs(max(ax0, bx0) - min(ax1, bx1)) <= kerf + tol:
+                    L, along = sy, False
+                else:
+                    continue
+                small = r[i] if aa <= ba else r[j]
+                big = r[j] if aa <= ba else r[i]
+                sw, sh_ = small[2] - small[0], small[3] - small[1]
+                long_edge = (sw >= sh_) == along                # общая кромка идёт по длинной стороне меньшей детали
+                w = 2.0 if (long_edge and big[4] >= 1.5 * small[4]) else 1.0
+                tot += L * w
+    return tot
+
+
+def _score(sheets, unplaced, pieces, tidy=False, area=1.0, kerf=0.0):
     n_un = len(unplaced)
     n = len(sheets)
     last = 0.0
+    big_free = 0.0
     if sheets:
         sh = sheets[-1]
         last = max((x + pieces[pi].o[k][1] for pi, k, x, _y in sh.placed), default=0.0) * \
             max((y + pieces[pi].o[k][2] for pi, k, _x, y in sh.placed), default=0.0)
-    return (n_un, n, last)
+        big_free = max((fw * fh for _x, _y, fw, fh in sh.free), default=0.0)
+    if not tidy:
+        return (n_un, n, last)
+    step = max(area * 0.01, 1.0)                         # плотность: различия меньше 1 % листа считаем равными
+    return (n_un, n, round(last / step), -round(big_free / step), -round(_contact(sheets, pieces, kerf)))
 
 
 # ------------------------------------------------------------------ вход
@@ -219,10 +256,11 @@ def saw_nest(entries: list[PartGroup], settings: SheetSettings, progress=None, c
 
     def evaluate(order, rule, srule, name):
         sheets, un = _pack(order, pieces, W, H, kerf, limit, rule, srule)
-        sc = _score(sheets, un, pieces)
+        sc = _score(sheets, un, pieces, tidy, W * H, kerf)
         pool.append((sc, name, order, rule, srule, sheets, un))
         return sc
 
+    tidy = bool(getattr(settings, "tidy_layout", True))
     budget = DEPTH_SECONDS[depth]
     t0 = time.time()
     lower = math.ceil(sum(area(i) for i in order0) / max(W * H, 1.0)) if order0 else 0
@@ -239,7 +277,19 @@ def saw_nest(entries: list[PartGroup], settings: SheetSettings, progress=None, c
         progress(0.1, "Пила: начальные раскладки готовы")
     # локальный поиск: перестановки порядка, правила меняются случайно
     it = 0
-    while order0 and time.time() - t0 < budget and not (best[0][0] == 0 and best[0][1] <= lower):
+    t_min = None                               # когда достигнут минимум листов: при «аккуратной укладке» ещё немного шлифуем остаток
+
+    def done_():
+        nonlocal t_min
+        if not (best[0][0] == 0 and best[0][1] <= lower):
+            return False
+        if not tidy:
+            return True
+        if t_min is None:
+            t_min = time.time()
+        return time.time() - t_min > 0.4 * budget
+
+    while order0 and time.time() - t0 < budget and not done_():
         it += 1
         if cancel and cancel():
             raise InterruptedError

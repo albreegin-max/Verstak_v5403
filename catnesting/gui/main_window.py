@@ -1575,6 +1575,12 @@ class MainWindow(QMainWindow):
                                  "Для деталей простой формы она часто плотнее; в списке вариантов её можно выбрать.")
         self.chk_bbox.toggled.connect(self._on_saw_changed)
         form.addRow(self.chk_bbox)
+        self.chk_tidy = QCheckBox("Аккуратная укладка")
+        self.chk_tidy.setChecked(True)
+        self.chk_tidy.setToolTip("Из равных по плотности (в пределах 1 % листа) раскладок выбирается та, где остаток листа — один целый кусок,\n"
+                                 "узкие детали лежат длинной стороной вплотную к крупным, а резы общие. Отключите ради максимальной плотности.")
+        self.chk_tidy.toggled.connect(self._on_saw_changed)
+        form.addRow(self.chk_tidy)
         form.addRow("Ширина реза (диск)", self.sp_kerf)
         form.addRow("Глубина оптимизации", self.cb_depth)
         self.sp_kerf.valueChanged.connect(self._on_saw_changed)
@@ -2566,12 +2572,16 @@ class MainWindow(QMainWindow):
         self.project.saw_kerf = self.sp_kerf.value()
         self.project.saw_depth = int(self.cb_depth.currentData() or 3)
         self.project.bbox_check = self.chk_bbox.isChecked()
+        self.project.tidy_layout = self.chk_tidy.isChecked()
 
     def _sync_mode_from_project(self):
         pr = self.project
         self.chk_bbox.blockSignals(True)
         self.chk_bbox.setChecked(pr.bbox_check)
         self.chk_bbox.blockSignals(False)
+        self.chk_tidy.blockSignals(True)
+        self.chk_tidy.setChecked(pr.tidy_layout)
+        self.chk_tidy.blockSignals(False)
         self.sp_kerf.blockSignals(True)
         self.sp_kerf.setValue(pr.saw_kerf)
         self.sp_kerf.blockSignals(False)
@@ -2980,7 +2990,7 @@ class MainWindow(QMainWindow):
             variants=self.sp_var.value(), workers=self.sp_workers.value(),
             texture_vertical=tv, origin=self.cb_origin.currentData() or "bl", kit_mode=False, kits=0,
             cut_mode=self.project.cut_mode, saw_kerf=self.sp_kerf.value(),
-            saw_depth=int(self.cb_depth.currentData() or 3), bbox_check=self.chk_bbox.isChecked())
+            saw_depth=int(self.cb_depth.currentData() or 3), bbox_check=self.chk_bbox.isChecked(), tidy_layout=self.chk_tidy.isChecked())
 
     def _set_busy(self, busy: bool):
         self._busy = busy

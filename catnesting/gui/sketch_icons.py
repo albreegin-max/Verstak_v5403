@@ -56,6 +56,16 @@ def _draw(name: str, p: QPainter):
         p.setPen(_pen(ACC, 1.6))
         for yy in (9, 13, 17):
             p.drawLine(QPointF(15, yy), QPointF(19, yy))
+    elif name == "edit3d":                            # куб с осями
+        p.drawPolyline(QPolygonF([QPointF(4, 10), QPointF(14, 5), QPointF(24, 10), QPointF(14, 15), QPointF(4, 10)]))
+        p.drawPolyline(QPolygonF([QPointF(4, 10), QPointF(4, 20), QPointF(14, 25), QPointF(14, 15)]))
+        p.drawPolyline(QPolygonF([QPointF(24, 10), QPointF(24, 20), QPointF(14, 25)]))
+        p.setPen(_pen(ACC, 1.8))
+        p.drawLine(QPointF(14, 15), QPointF(14, 25))
+    elif name == "offset":                            # контур и его смещённая копия
+        p.drawRoundedRect(QRectF(9, 9, 10, 10), 2, 2)
+        p.setPen(_pen(ACC, 1.6))
+        p.drawRoundedRect(QRectF(4, 4, 20, 20), 5, 5)
     elif name == "boundary":
         p.drawRect(QRectF(4, 8, 14, 14))
         p.drawRect(QRectF(10, 4, 14, 14))
