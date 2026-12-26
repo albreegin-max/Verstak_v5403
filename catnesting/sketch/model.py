@@ -611,6 +611,59 @@ class Sketch:
         ids = set(self._place_region(face, layer or ins[0][1]))
         return len(ids), "Контур области создан (исходные объекты остались).", ids
 
+    def offset_objects(self, ids, dist: float, copies: int = 1, step: float = 0.0, join: str = "round",
+                       open_mode: str = "sausage", cap: str = "round") -> tuple[int, str, set]:
+        """«Контур со смещением» (Offset в Corel). dist>0 — наружу (или вправо по ходу для линии), dist<0 — внутрь.
+        Замкнутые объекты (с дырами — как одна фигура) дают новые контуры; разомкнутые — «колбасу» вокруг или параллельную линию.
+        copies копий с шагом step (0 — шаг = dist), все считаются от исходного. Исходные объекты остаются."""
+        from .offset import offset_open, offset_region
+        ents = [e for e in (self.get(i) for i in self.group_ids(set(ids))) if e is not None and not e.hidden]
+        if not ents or abs(dist) < 1e-9:
+            return 0, "Выберите объекты и задайте смещение.", set()
+        step = step if abs(step) > 1e-9 else dist
+        sgn = 1.0 if dist > 0 else -1.0
+        objs: dict = {}
+        for e in ents:
+            if e.is_closed():
+                objs.setdefault(e.group if e.group else ("s", e.id), []).append(e)
+        made: list = []                                    # (область | ломаная, слой, замкнутая?)
+        for lst in objs.values():
+            reg = self._group_region(lst)
+            for k in range(1, max(1, copies) + 1):
+                d = sgn * abs(step) * k if copies > 1 else dist
+                res = offset_region(reg, d, join) if reg else []
+                if res:
+                    made.append((res, lst[0].layer, True))
+        for e in ents:
+            if e.is_closed():
+                continue
+            o = e.outline(0.02)
+            if len(o) < 2:
+                continue
+            for k in range(1, max(1, copies) + 1):
+                d = sgn * abs(step) * k if copies > 1 else dist
+                if open_mode == "sausage":
+                    for lp in offset_open(o, abs(d), "sausage", join, cap):
+                        made.append(([lp], e.layer, True))
+                else:
+                    for pl in offset_open(o, d, "parallel", join):
+                        made.append((pl, e.layer, False))
+        if not made:
+            return 0, "Смещение пусто (контур меньше смещения?).", set()
+        self.snapshot()
+        new: set = set()
+        for res, layer, closed in made:
+            if closed:
+                new |= set(self._place_region(res, layer))
+            else:
+                ne = Entity("poly", layer, [tuple(map(float, p)) for p in res], [0.0] * len(res), False)
+                ne.id = self._next
+                self._next += 1
+                self.entities.append(ne)
+                self.ensure_layer(layer)
+                new.add(ne.id)
+        return len(new), f"Смещение: создано объектов {len(new)} (исходные остались).", new
+
     def boolean_pair(self, op: str, first_ids, second_ids):
         """Первый («инструмент») остаётся на месте, второй заменяется результатом:
         diff — из второго вычесть первый; union — второй становится суммой; inter — общей частью.
