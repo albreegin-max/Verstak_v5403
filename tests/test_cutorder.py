@@ -53,7 +53,20 @@ def test_gravity_two_large_with_small():
          "s1": R(620, 50, 100, 100), "s2": R(640, 300, 100, 100),          # рядом с L1
          "s3": R(1880, 50, 100, 100)}                                        # рядом с L2
     order, ent, mode = plan_outer(o, (3000, 1000))
-    assert mode == "anchor" and order == ["s2", "s1", "L1", "s3", "L2", "big"]   # группы: мелкие (дальние первыми) → своя крупная; самая большая — последней
+    assert mode == "anchor" and order == ["s1", "s2", "s3", "L1", "L2", "big"]   # градация: весь мелкий класс (дальние от самой большой первыми) → крупные; самая большая — последней
     assert np.allclose(ent["s1"], (620, 100))                                # врезание со стороны своей крупной (L1 слева)
     assert np.allclose(ent["s3"], (1980, 100))                               # L2 справа
     assert ent["L1"][0] == 600                                               # крупные тянутся к самой большой
+
+
+def test_size_classes_and_strip_entry_on_long_side():
+    from catnesting.cam.cutorder import size_classes, entry_point
+    cl = size_classes({"a": 35000, "b": 36000, "c": 280000, "d": 334000, "e": 70000})
+    assert cl["a"] == cl["b"] and cl["c"] == cl["d"] and cl["a"] < cl["c"]
+    strip = R(0, 0, 700, 50)                                   # полоска, цель — справа (торец смотрит на цель)
+    p = entry_point(strip, (2000, 25))
+    assert p[0] == 350 and p[1] in (0, 50)                     # середина ДЛИННОЙ стороны, а не торца
+    # классы: мелкая полоса не режется после крупной
+    o = {"big": R(0, 0, 400, 700), "m": R(500, 0, 700, 478), "s1": R(0, 800, 700, 50), "s2": R(0, 900, 350, 50)}
+    order, _, _ = plan_outer(o, (2000, 1200))
+    assert order[-1] == "m" and set(order[:2]) == {"s1", "s2"}

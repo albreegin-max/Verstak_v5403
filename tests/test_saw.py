@@ -60,3 +60,15 @@ def test_mill_bbox_candidate():
     assert verify_result(box[0])["ok"]
     assert not [r for r in nest(gs, SheetSettings(width=2000, height=1200, margin=10, gap=6, variants=1, bbox_check=False))
                 if r.strategy.startswith("габаритная")]
+
+
+def test_tidy_prefers_whole_leftover_and_contact():
+    from catnesting.nesting.saw import _score, _FreeSheet, _contact
+    class P:  # минимальная «деталь»: o = [(M, w, h, a)]
+        def __init__(self, w, h): self.o = [(None, w, h, 0)]
+    pieces = {0: P(400, 700), 1: P(700, 50)}
+    a = _FreeSheet(1000, 1000); a.placed = [(0, 0, 0, 0), (1, 0, 0, 704)]      # полоска вплотную к длинной стороне большой? (по высоте 700)
+    b = _FreeSheet(1000, 1000); b.placed = [(0, 0, 0, 0), (1, 0, 800, 800)]    # полоска вдали
+    assert _contact([a], pieces, 4) > _contact([b], pieces, 4)
+    s = _score([a], [], pieces, True, 1e6, 4)
+    assert len(s) == 5 and s[0] == 0
