@@ -34,6 +34,7 @@ class Entity:
     color: str = ""                # цвет линии "#rrggbb" ("" — цвет слоя)
     hidden: bool = False           # скрыт в списке объектов: не рисуется, не выбирается, не уходит в раскрой
     fill: str = ""                 # заливка замкнутого контура: "" — нет, "#rrggbb" — цвет, "mat:Название" — материал; только вид
+    link: str = ""                 # метка связи с рецептом фасада (sketch/facade.py): объект построен рецептом и пересчитывается
 
     def title(self) -> str:
         if self.name:
@@ -338,6 +339,7 @@ class Sketch:
         self.layers: dict[str, Layer] = {"FK_16": Layer("FK_16", layer_color("FK_16"))}
         self.current_layer = "FK_16"
         self._next = 1
+        self.facade_links: dict = {}          # id связи -> рецепт и размеры (см. sketch/facade.py)
         self._undo: list = []
         self._redo: list = []
         self.path = ""
@@ -372,8 +374,15 @@ class Sketch:
         return out
 
     # ------------------------------------------------------------ история
+    def _state(self):
+        return (copy.deepcopy(self.entities), copy.deepcopy(self.layers), self._next, copy.deepcopy(self.facade_links))
+
+    def _set_state(self, st):
+        self.entities, self.layers, self._next = st[0], st[1], st[2]
+        self.facade_links = st[3] if len(st) > 3 else {}
+
     def snapshot(self):
-        self._undo.append((copy.deepcopy(self.entities), copy.deepcopy(self.layers), self._next))
+        self._undo.append(self._state())
         if len(self._undo) > 200:
             self._undo.pop(0)
         self._redo.clear()
@@ -381,15 +390,15 @@ class Sketch:
     def undo(self) -> bool:
         if not self._undo:
             return False
-        self._redo.append((copy.deepcopy(self.entities), copy.deepcopy(self.layers), self._next))
-        self.entities, self.layers, self._next = self._undo.pop()
+        self._redo.append(self._state())
+        self._set_state(self._undo.pop())
         return True
 
     def redo(self) -> bool:
         if not self._redo:
             return False
-        self._undo.append((copy.deepcopy(self.entities), copy.deepcopy(self.layers), self._next))
-        self.entities, self.layers, self._next = self._redo.pop()
+        self._undo.append(self._state())
+        self._set_state(self._redo.pop())
         return True
 
     # ------------------------------------------------------------ правка

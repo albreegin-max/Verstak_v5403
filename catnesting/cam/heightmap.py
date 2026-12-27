@@ -106,6 +106,21 @@ def from_profile(loops: list, profile: list, step: float = 0.5) -> Heightmap:
     return Heightmap(depth, mask, x0, y0, step)
 
 
+def from_profile_ring(outer_loops: list, inner_loops: list, profile: list, step: float = 0.5) -> Heightmap:
+    """Профиль вдоль кромки внутреннего контура НАРУЖУ (кромка окна фасада): глубина = profile(расстояние от внутреннего контура).
+    Применяется в кольце между внутренним и наружным контурами; профиль задаётся парами (расстояние, глубина)."""
+    from scipy.ndimage import distance_transform_edt
+    x0, y0, nx, ny = grid_for(outer_loops, step, pad=step * 2)
+    outer = region_mask(outer_loops, x0, y0, step, nx, ny)
+    inner = region_mask(inner_loops, x0, y0, step, nx, ny)
+    mask = outer & ~inner
+    d = distance_transform_edt(~inner) * step
+    pr = np.asarray(sorted((float(a), float(b)) for a, b in profile), float)
+    depth = np.interp(d, pr[:, 0], pr[:, 1]).astype(np.float32)
+    depth[~mask] = 0.0
+    return Heightmap(depth, mask, x0, y0, step)
+
+
 # ---------------------------------------------------------------- STL
 def load_stl(path: str) -> np.ndarray:
     """Треугольники (N, 3, 3) из двоичного или текстового STL."""
