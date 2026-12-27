@@ -15,7 +15,7 @@ def test_panel_layers_and_geometry():
     kinds = [(parse_layer(e.layer).kind, parse_layer(e.layer).sub) for e in es[1:]]
     assert ("pocket", "chamfer") in kinds and ("pocket", "") in kinds
     win = es[-1].bbox()
-    assert win == (70.0, 70.0, 330.0, 630.0)
+    assert win == (60.0, 60.0, 340.0, 640.0)
 
 
 def test_rounded_and_arch_areas():

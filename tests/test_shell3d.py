@@ -45,7 +45,7 @@ def test_cone_development_preserves_arc_lengths():
 
 
 def test_dev_entities_layers_and_two_layers():
-    sp = sh.ShellParam(r0=150, r1=150, height=200, angle=90, two_layers=True)
+    sp = sh.ShellParam(r0=150, r1=150, height=200, angle=90, layers="outer")
     ents, info = sh.dev_entities(sp, 10, 20)
     outl = [e for e in ents if parse_layer(e.layer).kind == "panel"]
     grv = [e for e in ents if parse_layer(e.layer).kind == "pocket"]
@@ -57,7 +57,7 @@ def test_dev_entities_layers_and_two_layers():
 
 
 def test_shell_faces_render_and_flat_part():
-    sp = sh.ShellParam(r0=100, r1=160, height=250, angle=120, margin_a=15, margin_b=15)
+    sp = sh.ShellParam(r0=100, r1=160, height=250, angle=120, margin_l=20, margin_r=20)
     fs = sh.shell_faces(sp)
     assert len(fs) > 50
     cols = {f.color for f in fs}
@@ -96,3 +96,48 @@ def test_from_circles_and_dict_roundtrip():
     assert (sp.r0, sp.r1, sp.cx, sp.cy, sp.angle) == (150, 120, 5, 6, 360)
     assert sh.ShellParam.from_dict(sp.to_dict()) == sp
     assert sh.ShellParam.from_dict({"junk": 1}).r0 == 150
+
+
+def test_margins_left_right_only_and_through_grooves():
+    sp = sh.ShellParam(r0=150, r1=150, height=200, angle=180, margin_l=40, margin_r=30)
+    pl = sh.plan(sp)
+    dv = sh.develop(sp)
+    xs = sorted(float(g[:, 0].mean()) for g in dv["grooves"])
+    assert xs[0] > 40 and xs[-1] < dv["width"] - 30                 # крайние канавки не заходят в отступы
+    ys = np.vstack(dv["grooves"])[:, 1]
+    assert ys.min() < 0 and ys.max() > 200                          # вдоль оси канавки идут насквозь
+    assert abs(sum(1 for _ in dv["grooves"]) - pl["n"]) == 0
+    base = sh.plan(sh.ShellParam(r0=150, r1=150, height=200, angle=180))
+    assert pl["n"] <= base["n"] or pl["pitch"] <= base["pitch"] + 1e-6
+
+
+def test_double_layer_inner_and_outer_offsets():
+    sp = sh.ShellParam(r0=150, r1=150, height=200, angle=90, thickness=16, layers="inner")
+    assert sh.layer_offsets(sp) == [0.0, -16.0]
+    ents, info = sh.dev_entities(sp)
+    assert len(info["layers"]) == 2 and info["layers"][1]["width"] < info["layers"][0]["width"]   # внутренняя деталь короче
+    sp.layers = "outer"
+    assert sh.layer_offsets(sp) == [0.0, 16.0]
+    tiny = sh.ShellParam(r0=10, r1=10, layers="inner", thickness=16)
+    assert any("радиус меньше" in w for w in sh.plan(tiny, -16)["warn"])
+    assert len(sh.shell_faces(sp, 0, -16)) > 20
+
+
+def test_shell_open_end_shows_teeth_and_outer_has_no_seams():
+    sp = sh.ShellParam(r0=100, r1=100, height=150, angle=360, thickness=16, residual=1.5, tool_d=3)
+    fs = sh.shell_faces(sp)
+    ring = [f for f in fs if f.kind == "top"]
+    radii = {round(float(np.hypot(*(f.loops[0][0][:2]))), 2) for f in ring}
+    assert len(radii) >= 2                                          # в канавке кромка начинается глубже (r+d), вне канавки — с r
+    outer = [f for f in fs if f.kind == "wall" and abs(float(np.hypot(*f.loops[0][0][:2])) - 116.0) < 1e-6 and f.loops[0][0][2] == 0.0
+             and abs(float(np.hypot(*f.loops[0][1][:2])) - 116.0) < 1e-6]
+    assert outer and all((not f.edge) and f.color == "#d7b27c" for f in outer)     # наружная поверхность — без рёбер и швов
+
+
+def test_bbox_snaps_added():
+    from catnesting.sketch.scene3d import bbox_snaps, snap_points, Part3D
+    pts = bbox_snaps((0, 0, 0, 10, 20, 30))
+    assert len(pts) == 27 and (5, 10, 15) in pts and (10, 0, 30) in pts
+    p = Part3D("a", 10, 0, [np.array([(0, 0), (10, 0), (10, 20), (0, 20)], float)])
+    sp = snap_points([p])
+    assert any(np.allclose(q, (5, 0, 5)) for q in sp)               # середина ребра габарита
